@@ -11,6 +11,7 @@ from pypdf import PdfReader
 BOT_TOKEN, OR_TOKEN = os.getenv("BOT_TOKEN"), os.getenv("OPENROUTER_TOKEN")
 MODELS = [
     ("google/gemma-4-31b-it:free", "Gemma 4 31B"),
+    ("google/gemma-4-26b-a4b-it:free", "Gemma 4 26B"),
     ("nvidia/nemotron-3.5-super-vl:free", "Nemotron VL"),
     ("openrouter/free", "Авто-выбор"),
 ]
@@ -49,24 +50,23 @@ async def ask_ai(uid: int, prompt: str, imgs: list[bytes] = None) -> str:
     content = [{"type": "text", "text": prompt}] + (
         [{"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{base64.b64encode(im).decode()}"}} for im in imgs] if imgs else []
     )
-    history[uid] = (history[uid] + [{"role": "user", "content": content}])[-6:]
-    sel = MODELS[model_idx[uid]][0]
-    msgs = [{"role": "system", "content": PROMPTS[mode[uid]]}] + history[uid]
+    msgs = [{"role": "system", "content": PROMPTS[mode[uid]]}] + history[uid] + [{"role": "user", "content": content}]
     hdr = {"Authorization": f"Bearer {OR_TOKEN}", "Content-Type": "application/json"}
 
+    order = [MODELS[model_idx[uid]][0]] + [m[0] for m in MODELS if m[0] != MODELS[model_idx[uid]][0]]
+    last_err = ""
+
     async with aiohttp.ClientSession() as s:
-        async with s.post(API_URL, headers=hdr, json={"model": sel, "messages": msgs, "temperature": 0.1}) as r:
-            data = await r.json()
-            if r.status != 200 and sel != "openrouter/free":
-                async with s.post(API_URL, headers=hdr, json={"model": "openrouter/free", "messages": msgs, "temperature": 0.1}) as r2:
-                    data = await r2.json()
-                    if r2.status != 200:
-                        return f"⚠️ Ошибка ({r2.status}): {data.get('error', {}).get('message', data)}"
-            elif r.status != 200:
-                return f"⚠️ Ошибка ({r.status}): {data.get('error', {}).get('message', data)}"
-            ans = data["choices"][0]["message"]["content"]
-            history[uid].append({"role": "assistant", "content": ans})
-            return ans
+        for model_slug in order:
+            async with s.post(API_URL, headers=hdr, json={"model": model_slug, "messages": msgs, "temperature": 0.1}) as r:
+                data = await r.json()
+                if r.status == 200 and "choices" in data:
+                    ans = data["choices"][0]["message"]["content"]
+                    history[uid] = (history[uid] + [{"role": "user", "content": prompt}, {"role": "assistant", "content": ans}])[-6:]
+                    return ans
+                last_err = f"({r.status}): {data.get('error', {}).get('message', data)}"
+
+    return f"⚠️ Все бесплатные серверы сейчас заняты {last_err}. Попробуй через 10 секунд."
 
 @dp.message(CommandStart())
 async def start(m: Message):
