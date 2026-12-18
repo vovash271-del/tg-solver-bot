@@ -8,20 +8,17 @@ from aiogram.filters import CommandStart
 from aiogram.types import Message, CallbackQuery, ReplyKeyboardMarkup, KeyboardButton, InlineKeyboardMarkup, InlineKeyboardButton
 from pypdf import PdfReader
 
-BOT_TOKEN, SF_TOKEN = os.getenv("BOT_TOKEN"), os.getenv("SILICONFLOW_TOKEN")
+BOT_TOKEN, CF_ID, CF_TOKEN = os.getenv("BOT_TOKEN"), os.getenv("CF_ACCOUNT_ID"), os.getenv("CF_TOKEN")
 MODELS = [
     ("auto", "1. ⚡ Авто-выбор", True),
-    ("Qwen/Qwen2.5-VL-72B-Instruct", "2. Qwen 2.5 VL 72B", True),
-    ("THUDM/GLM-4.1V-9B-Thinking", "3. GLM-4.1V Thinking", True),
-    ("deepseek-ai/DeepSeek-V4.1-Flash", "4. DeepSeek V4.1", False),
-    ("Qwen/Qwen2.5-7B-Instruct", "5. Qwen 2.5 7B (Free)", False),
-    ("THUDM/glm-4-9b-chat", "6. GLM-4 9B (Free)", False),
-    ("deepseek-ai/DeepSeek-R1-Distill-Qwen-7B", "7. DeepSeek R1 7B (Free)", False),
-    ("Qwen/Qwen3-8B", "8. Qwen 3 8B (Free)", False),
-    ("zai-org/GLM-5.3-Flash", "9. GLM-5.3 Flash", True),
-    ("deepseek-ai/DeepSeek-V4.1-Hash-1214", "10. DeepSeek V4.1 Hash", True),
+    ("@cf/meta/llama-3.2-11b-vision-instruct", "2. Llama 3.2 Vision", True),
+    ("@cf/meta/llama-4-scout-17b-16e-instruct", "3. Llama 4 Scout Vision", True),
+    ("@cf/qwen/qwen2.5-vl-7b-instruct", "4. Qwen 2.5 VL", True),
+    ("@cf/deepseek-ai/deepseek-v4.1-flash-1017", "5. DeepSeek V4.1", False),
+    ("@cf/qwen/qwq-32b", "6. Qwen QwQ 32B", False),
 ]
-API_URL = "".join(["https://", "api.", "siliconflow.", "com/", "v1/", "chat/", "completions"])
+CF_HOST = "".join(["https://", "api.", "cloudflare.", "com/", "client/", "v4/", "accounts/"])
+BASE_URL = f"{CF_HOST}{CF_ID}/ai/v1/chat/completions"
 PROMPTS = {
     "full": "Ты — преподаватель. Отвечай на русском. Внимательно читай текст и варианты на фото, решай пошагово и выделяй ответ.",
     "short": "Ты — эксперт. Отвечай на русском. Проверь решение про себя, но напиши только номер и точный правильный ответ."
@@ -39,7 +36,7 @@ def answer_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⚡ Авто-выбор", callback_data="set_auto"), InlineKeyboardButton(text="🔄 Перерешать", callback_data="retry")]])
 
 def models_kb() -> InlineKeyboardMarkup:
-    rows = [[InlineKeyboardButton(text="🩺 Проверить все 10 моделей", callback_data="health_test")]] + [[InlineKeyboardButton(text=m[1], callback_data=f"set_m:{i}")] for i, m in enumerate(MODELS)]
+    rows = [[InlineKeyboardButton(text="🩺 Проверить модели", callback_data="health_test")]] + [[InlineKeyboardButton(text=m[1], callback_data=f"set_m:{i}")] for i, m in enumerate(MODELS)]
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 def to_html(t: str) -> str:
@@ -56,7 +53,7 @@ async def send_reply(msg: Message, text: str):
 async def ask_ai(uid: int, prompt: str, imgs: list[bytes] = None) -> str:
     content = [{"type": "text", "text": prompt}] + ([{"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{base64.b64encode(im).decode()}"}} for im in imgs] if imgs else [])
     msgs = [{"role": "system", "content": PROMPTS[mode[uid]]}] + history[uid] + [{"role": "user", "content": content}]
-    hdr = {"Authorization": f"Bearer {SF_TOKEN}", "Content-Type": "application/json"}
+    hdr = {"Authorization": f"Bearer {CF_TOKEN}", "Content-Type": "application/json"}
     slug, _, has_vision = MODELS[model_idx[uid]]
 
     if slug == "auto" or (imgs and not has_vision):
@@ -68,14 +65,14 @@ async def ask_ai(uid: int, prompt: str, imgs: list[bytes] = None) -> str:
     last_err = ""
     async with aiohttp.ClientSession() as s:
         for cand in candidates:
-            async with s.post(API_URL, headers=hdr, json={"model": cand, "messages": msgs, "temperature": 0.1}) as r:
+            async with s.post(BASE_URL, headers=hdr, json={"model": cand, "messages": msgs, "temperature": 0.1}) as r:
                 data = await r.json()
                 if r.status == 200 and "choices" in data:
                     ans = data["choices"][0]["message"]["content"]
                     history[uid] = (history[uid] + [{"role": "user", "content": prompt}, {"role": "assistant", "content": ans}])[-6:]
                     return ans
-                last_err = f"({r.status}): {data.get('message', data)}"
-    return f"⚠️ Ошибка {last_err}"
+                last_err = f"({r.status}): {data}"
+    return f"⚠️ Ошибка {last_err[:300]}"
 
 @dp.message(CommandStart())
 async def start(m: Message):
@@ -93,16 +90,16 @@ async def open_models(m: Message):
 
 @dp.callback_query(F.data == "health_test")
 async def run_health_test(cb: CallbackQuery):
-    await cb.answer("Проверяю 10 моделей..."); w = await cb.message.answer("🩺 Тестирую все модели на вашем ключе, сек...")
-    hdr = {"Authorization": f"Bearer {SF_TOKEN}", "Content-Type": "application/json"}; working_models.clear()
+    await cb.answer("Проверяю модели..."); w = await cb.message.answer("🩺 Тестирую модели Cloudflare, сек...")
+    hdr = {"Authorization": f"Bearer {CF_TOKEN}", "Content-Type": "application/json"}; working_models.clear()
     async def check_one(s, slug, label):
         try:
-            async with s.post(API_URL, headers=hdr, json={"model": slug, "messages": [{"role": "user", "content": "1+1="}], "max_tokens": 5}, timeout=12) as r:
+            async with s.post(BASE_URL, headers=hdr, json={"model": slug, "messages": [{"role": "user", "content": "1+1="}], "max_tokens": 5}, timeout=15) as r:
                 if r.status == 200: working_models.add(slug); return f"✅ {label}"
-                return f"❌ {label} (ошибка {r.status})"
+                return f"❌ {label} ({r.status})"
         except Exception: return f"❌ {label} (таймаут)"
     async with aiohttp.ClientSession() as s: results = await asyncio.gather(*(check_one(s, m[0], m[1]) for m in MODELS[1:]))
-    await w.edit_text("<b>Результат проверки:</b>\n\n" + "\n".join(results) + "\n\n<i>⚡ Авто-выбор теперь использует только ✅!</i>", parse_mode="HTML")
+    await w.edit_text("<b>Результат проверки:</b>\n\n" + "\n".join(results), parse_mode="HTML")
 
 @dp.callback_query(F.data.startswith("set_m:"))
 async def set_model(cb: CallbackQuery):
