@@ -11,18 +11,18 @@ from aiogram.filters import CommandStart
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
-GITHUB_TOKEN = os.getenv("GITHUB_TOKEN")
-MODEL_NAME = "openai/gpt-4o"
+MISTRAL_TOKEN = os.getenv("MISTRAL_TOKEN")
+MODEL_NAME = "mistral-small-latest"
 
 logging.basicConfig(level=logging.INFO)
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 
-API_URL = "".join(["https://", "models.", "github.", "ai/", "inference/", "chat/", "completions"])
+API_URL = "".join(["https://", "api.", "mistral.", "ai/", "v1/", "chat/", "completions"])
 
 PROMPTS = {
-    "full": "Ты — умный помощник. Решай задачи пошагово, объясняй логику простым языком и четко выделяй финальный ответ.",
-    "short": "Ты — умный помощник. Дай только максимально краткое решение (1–2 строчки) и сразу точный финальный ответ без лишней воды."
+    "full": "Ты — умный помощник. Отвечай на русском языке. Решай задачи пошагово, объясняй логику простым языком и четко выделяй финальный ответ.",
+    "short": "Ты — умный помощник. Отвечай на русском языке. Дай только максимально краткое решение (1–2 строчки) и сразу точный финальный ответ без лишней воды."
 }
 
 user_history = defaultdict(list)
@@ -48,9 +48,7 @@ async def ask_ai(user_id: int, prompt: str, image_bytes: bytes = None) -> str:
     user_history[user_id] = user_history[user_id][-6:]
 
     headers = {
-        "Accept": "application/vnd.github+json",
-        "Authorization": f"Bearer {GITHUB_TOKEN}",
-        "X-GitHub-Api-Version": "2022-11-28",
+        "Authorization": f"Bearer {MISTRAL_TOKEN}",
         "Content-Type": "application/json",
     }
     payload = {
@@ -61,10 +59,9 @@ async def ask_ai(user_id: int, prompt: str, image_bytes: bytes = None) -> str:
 
     async with aiohttp.ClientSession() as session:
         async with session.post(API_URL, headers=headers, json=payload) as resp:
-            if resp.status != 200:
-                text = await resp.text()
-                return f"⚠️ Ошибка ({resp.status}): {text[:500]}"
             data = await resp.json()
+            if resp.status != 200:
+                return f"⚠️ Ошибка ({resp.status}): {data}"
             answer = data["choices"][0]["message"]["content"]
             user_history[user_id].append({"role": "assistant", "content": answer})
             return answer
