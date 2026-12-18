@@ -11,13 +11,14 @@ from aiogram.filters import CommandStart
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
+POLLINATIONS_TOKEN = os.getenv("POLLINATIONS_TOKEN")
 MODEL_NAME = "openai"
 
 logging.basicConfig(level=logging.INFO)
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 
-API_URL = "".join(["https://", "text.", "pollinations.", "ai/", "openai"])
+API_URL = "".join(["https://", "gen.", "pollinations.", "ai/", "v1/", "chat/", "completions"])
 
 PROMPTS = {
     "full": "Ты — умный помощник. Отвечай на русском языке. Решай задачи пошагово, объясняй логику простым языком и четко выделяй финальный ответ.",
@@ -46,6 +47,10 @@ async def ask_ai(user_id: int, prompt: str, image_bytes: bytes = None) -> str:
     user_history[user_id].append({"role": "user", "content": user_content})
     user_history[user_id] = user_history[user_id][-6:]
 
+    headers = {
+        "Authorization": f"Bearer {POLLINATIONS_TOKEN}",
+        "Content-Type": "application/json",
+    }
     payload = {
         "model": MODEL_NAME,
         "messages": [{"role": "system", "content": PROMPTS[user_mode[user_id]]}] + user_history[user_id],
@@ -53,7 +58,7 @@ async def ask_ai(user_id: int, prompt: str, image_bytes: bytes = None) -> str:
     }
 
     async with aiohttp.ClientSession() as session:
-        async with session.post(API_URL, json=payload) as resp:
+        async with session.post(API_URL, headers=headers, json=payload) as resp:
             if resp.status != 200:
                 return f"⚠️ Ошибка ({resp.status}): {await resp.text()}"
             data = await resp.json()
