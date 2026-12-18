@@ -48,7 +48,10 @@ async def ask_github_ai(prompt: str, image_bytes: bytes = None) -> str:
         temperature=0.3,
         max_tokens=2000,
     )
+    if isinstance(response, str):
+        return response
     return response.choices[0].message.content
+
 
 @dp.message(CommandStart())
 async def cmd_start(message: Message):
