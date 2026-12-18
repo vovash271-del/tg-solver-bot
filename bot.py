@@ -26,7 +26,7 @@ PROMPTS = {
 }
 
 user_history = defaultdict(list)
-user_mode = defaultdict(lambda: "full")  # По умолчанию подробный разбор
+user_mode = defaultdict(lambda: "full")
 
 def get_kb(user_id: int) -> InlineKeyboardMarkup:
     mode_btn = "⚡ Вкл. краткий ответ" if user_mode[user_id] == "full" else "📖 Вкл. подробный разбор"
@@ -38,7 +38,7 @@ def get_kb(user_id: int) -> InlineKeyboardMarkup:
         ]
     ])
 
-async def ask_github_ai(user_id: int, prompt: str, image_bytes: bytes = None) -> str:
+async def ask_ai(user_id: int, prompt: str, image_bytes: bytes = None) -> str:
     user_content = [{"type": "text", "text": prompt}]
     if image_bytes:
         b64 = base64.b64encode(image_bytes).decode("utf-8")
@@ -57,16 +57,15 @@ async def ask_github_ai(user_id: int, prompt: str, image_bytes: bytes = None) ->
         "model": MODEL_NAME,
         "messages": [{"role": "system", "content": PROMPTS[user_mode[user_id]]}] + user_history[user_id],
         "temperature": 0.3,
-        "max_tokens": 2000,
     }
 
     async with aiohttp.ClientSession() as session:
         async with session.post(API_URL, headers=headers, json=payload) as resp:
             if resp.status != 200:
-                return f"⚠️ Ошибка API ({resp.status}): {await resp.text()}"
+                text = await resp.text()
+                return f"⚠️ Ошибка ({resp.status}): {text[:500]}"
             data = await resp.json()
             answer = data["choices"][0]["message"]["content"]
-            answer = "Сек" if answer.strip() == "OK" else answer
             user_history[user_id].append({"role": "assistant", "content": answer})
             return answer
 
@@ -96,7 +95,7 @@ async def cb_simpler(callback: CallbackQuery):
     uid = callback.from_user.id
     await callback.answer("Упрощаю...")
     wait_msg = await callback.message.answer("Сек, объясняю проще...")
-    answer = await ask_github_ai(uid, "Объясни это же решение максимально просто, на пальцах.")
+    answer = await ask_ai(uid, "Объясни это же решение максимально просто, на пальцах.")
     await wait_msg.edit_text(answer[:4000], reply_markup=get_kb(uid))
 
 @dp.message(F.photo)
@@ -107,7 +106,7 @@ async def handle_photo(message: Message):
     await bot.download(message.photo[-1], destination=file_io)
     prompt = message.caption or "Реши задание на картинке."
     try:
-        answer = await ask_github_ai(uid, prompt, file_io.getvalue())
+        answer = await ask_ai(uid, prompt, file_io.getvalue())
         await wait_msg.edit_text(answer[:4000], reply_markup=get_kb(uid))
     except Exception as e:
         await wait_msg.edit_text(f"❌ Ошибка: {e}")
@@ -117,7 +116,7 @@ async def handle_text(message: Message):
     uid = message.from_user.id
     wait_msg = await message.answer("Сек...")
     try:
-        answer = await ask_github_ai(uid, message.text)
+        answer = await ask_ai(uid, message.text)
         await wait_msg.edit_text(answer[:4000], reply_markup=get_kb(uid))
     except Exception as e:
         await wait_msg.edit_text(f"❌ Ошибка: {e}")
