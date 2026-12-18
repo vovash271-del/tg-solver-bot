@@ -10,12 +10,19 @@ from pypdf import PdfReader
 
 BOT_TOKEN, OR_TOKEN = os.getenv("BOT_TOKEN"), os.getenv("OPENROUTER_TOKEN")
 MODELS = [
-    ("google/gemma-4-31b-it:free", "Gemma 4 31B"),
-    ("google/gemma-4-26b-a4b-it:free", "Gemma 4 26B"),
-    ("nvidia/nemotron-3.5-super-vl:free", "Nemotron VL"),
-    ("openrouter/free", "Авто-выбор"),
+    ("google/gemma-4-31b-it:free", "1. Gemma 4 31B"),
+    ("nvidia/nemotron-3.5-super-vl:free", "2. Nemotron VL"),
+    ("google/gemma-4-26b-a4b-it:free", "3. Gemma 4 26B"),
+    ("nvidia/nemotron-3-nano-omni:free", "4. Nemotron Omni"),
+    ("z-ai/glm-5.3:free", "5. GLM 5.3"),
+    ("nvidia/nemotron-3-ultra:free", "6. Nemotron Ultra"),
+    ("nvidia/nemotron-3.5-lightning:free", "7. Nemotron Fast"),
+    ("langchain/raven-1:free", "8. Raven 1"),
+    ("openrouter/free", "9. Авто OpenRouter"),
+    ("pollinations", "10. Резерв (0 ₽)"),
 ]
-API_URL = "".join(["https://", "openrouter.", "ai/", "api/", "v1/", "chat/", "completions"])
+OR_URL = "".join(["https://", "openrouter.", "ai/", "api/", "v1/", "chat/", "completions"])
+BACKUP_URL = "".join(["https://", "text.", "pollinations.", "ai/", "openai"])
 PROMPTS = {
     "full": "Ты — внимательный преподаватель. Отвечай на русском. Внимательно читай текст и варианты на фото, решай пошагово и выделяй ответ.",
     "short": "Ты — внимательный эксперт. Отвечай на русском. Проверь решение про себя, но напиши только номер и точный правильный ответ."
@@ -52,21 +59,28 @@ async def ask_ai(uid: int, prompt: str, imgs: list[bytes] = None) -> str:
     )
     msgs = [{"role": "system", "content": PROMPTS[mode[uid]]}] + history[uid] + [{"role": "user", "content": content}]
     hdr = {"Authorization": f"Bearer {OR_TOKEN}", "Content-Type": "application/json"}
-
     order = [MODELS[model_idx[uid]][0]] + [m[0] for m in MODELS if m[0] != MODELS[model_idx[uid]][0]]
-    last_err = ""
 
     async with aiohttp.ClientSession() as s:
-        for model_slug in order:
-            async with s.post(API_URL, headers=hdr, json={"model": model_slug, "messages": msgs, "temperature": 0.1}) as r:
-                data = await r.json()
-                if r.status == 200 and "choices" in data:
-                    ans = data["choices"][0]["message"]["content"]
-                    history[uid] = (history[uid] + [{"role": "user", "content": prompt}, {"role": "assistant", "content": ans}])[-6:]
-                    return ans
-                last_err = f"({r.status}): {data.get('error', {}).get('message', data)}"
+        for slug in order:
+            if slug == "pollinations":
+                async with s.post(BACKUP_URL, json={"model": "openai", "messages": msgs, "temperature": 0.1}) as r2:
+                    if r2.status == 200:
+                        ans = (await r2.json())["choices"][0]["message"]["content"]
+                        history[uid] = (history[uid] + [{"role": "user", "content": prompt}, {"role": "assistant", "content": ans}])[-6:]
+                        return ans
+                continue
+            if not OR_TOKEN:
+                continue
+            async with s.post(OR_URL, headers=hdr, json={"model": slug, "messages": msgs, "temperature": 0.1}) as r:
+                if r.status == 200:
+                    data = await r.json()
+                    if "choices" in data:
+                        ans = data["choices"][0]["message"]["content"]
+                        history[uid] = (history[uid] + [{"role": "user", "content": prompt}, {"role": "assistant", "content": ans}])[-6:]
+                        return ans
 
-    return f"⚠️ Все бесплатные серверы сейчас заняты {last_err}. Попробуй через 10 секунд."
+    return "⏳ Все 10 бесплатных серверов сейчас заняты. Подожди 30 секунд и отправь задачу ещё раз."
 
 @dp.message(CommandStart())
 async def start(m: Message):
