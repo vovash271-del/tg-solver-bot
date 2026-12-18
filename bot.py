@@ -11,7 +11,7 @@ from openai import AsyncOpenAI
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 GITHUB_TOKEN = os.getenv("GITHUB_TOKEN")
-MODEL_NAME = "gpt-4o"
+MODEL_NAME = "openai/gpt-4o"
 
 logging.basicConfig(level=logging.INFO)
 bot = Bot(token=BOT_TOKEN)
