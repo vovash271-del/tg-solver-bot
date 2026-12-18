@@ -8,21 +8,13 @@ from aiogram.filters import CommandStart
 from aiogram.types import Message, ReplyKeyboardMarkup, KeyboardButton
 from pypdf import PdfReader
 
-BOT_TOKEN, OR_TOKEN = os.getenv("BOT_TOKEN"), os.getenv("OPENROUTER_TOKEN")
+BOT_TOKEN, SF_TOKEN = os.getenv("BOT_TOKEN"), os.getenv("SILICONFLOW_TOKEN")
 MODELS = [
-    ("google/gemma-4-31b-it:free", "1. Gemma 4 31B"),
-    ("nvidia/nemotron-3.5-super-vl:free", "2. Nemotron VL"),
-    ("google/gemma-4-26b-a4b-it:free", "3. Gemma 4 26B"),
-    ("nvidia/nemotron-3-nano-omni:free", "4. Nemotron Omni"),
-    ("z-ai/glm-5.3:free", "5. GLM 5.3"),
-    ("nvidia/nemotron-3-ultra:free", "6. Nemotron Ultra"),
-    ("nvidia/nemotron-3.5-lightning:free", "7. Nemotron Fast"),
-    ("langchain/raven-1:free", "8. Raven 1"),
-    ("openrouter/free", "9. Авто OpenRouter"),
-    ("pollinations", "10. Резерв (0 ₽)"),
+    ("Qwen/Qwen2.5-VL-7B-Instruct", "Qwen 2.5 VL (Free)"),
+    ("deepseek-ai/DeepSeek-V4-Flash-Vision-Exp", "DeepSeek V4 Vision"),
+    ("Qwen/Qwen3.8-27B", "Qwen 3.8 27B"),
 ]
-OR_URL = "".join(["https://", "openrouter.", "ai/", "api/", "v1/", "chat/", "completions"])
-BACKUP_URL = "".join(["https://", "text.", "pollinations.", "ai/", "openai"])
+API_URL = "".join(["https://", "api.", "siliconflow.", "com/", "v1/", "chat/", "completions"])
 PROMPTS = {
     "full": "Ты — внимательный преподаватель. Отвечай на русском. Внимательно читай текст и варианты на фото, решай пошагово и выделяй ответ.",
     "short": "Ты — внимательный эксперт. Отвечай на русском. Проверь решение про себя, но напиши только номер и точный правильный ответ."
@@ -58,29 +50,17 @@ async def ask_ai(uid: int, prompt: str, imgs: list[bytes] = None) -> str:
         [{"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{base64.b64encode(im).decode()}"}} for im in imgs] if imgs else []
     )
     msgs = [{"role": "system", "content": PROMPTS[mode[uid]]}] + history[uid] + [{"role": "user", "content": content}]
-    hdr = {"Authorization": f"Bearer {OR_TOKEN}", "Content-Type": "application/json"}
-    order = [MODELS[model_idx[uid]][0]] + [m[0] for m in MODELS if m[0] != MODELS[model_idx[uid]][0]]
+    hdr = {"Authorization": f"Bearer {SF_TOKEN}", "Content-Type": "application/json"}
+    sel = MODELS[model_idx[uid]][0]
 
     async with aiohttp.ClientSession() as s:
-        for slug in order:
-            if slug == "pollinations":
-                async with s.post(BACKUP_URL, json={"model": "openai", "messages": msgs, "temperature": 0.1}) as r2:
-                    if r2.status == 200:
-                        ans = (await r2.json())["choices"][0]["message"]["content"]
-                        history[uid] = (history[uid] + [{"role": "user", "content": prompt}, {"role": "assistant", "content": ans}])[-6:]
-                        return ans
-                continue
-            if not OR_TOKEN:
-                continue
-            async with s.post(OR_URL, headers=hdr, json={"model": slug, "messages": msgs, "temperature": 0.1}) as r:
-                if r.status == 200:
-                    data = await r.json()
-                    if "choices" in data:
-                        ans = data["choices"][0]["message"]["content"]
-                        history[uid] = (history[uid] + [{"role": "user", "content": prompt}, {"role": "assistant", "content": ans}])[-6:]
-                        return ans
-
-    return "⏳ Все 10 бесплатных серверов сейчас заняты. Подожди 30 секунд и отправь задачу ещё раз."
+        async with s.post(API_URL, headers=hdr, json={"model": sel, "messages": msgs, "temperature": 0.1}) as r:
+            data = await r.json()
+            if r.status != 200:
+                return f"⚠️ Ошибка ({r.status}): {data.get('message', data)}"
+            ans = data["choices"][0]["message"]["content"]
+            history[uid] = (history[uid] + [{"role": "user", "content": prompt}, {"role": "assistant", "content": ans}])[-6:]
+            return ans
 
 @dp.message(CommandStart())
 async def start(m: Message):
