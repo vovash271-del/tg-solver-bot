@@ -17,7 +17,7 @@ logging.basicConfig(level=logging.INFO)
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 
-AI_ENDPOINT = "https://models." + "inference.ai." + "azure.com"
+AI_ENDPOINT = "".join(["https://", "models.", "github.", "ai/", "inference"])
 
 ai_client = AsyncOpenAI(
     base_url=AI_ENDPOINT,
