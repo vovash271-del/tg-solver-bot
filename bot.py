@@ -9,18 +9,20 @@ from aiogram.types import Message, CallbackQuery, ReplyKeyboardMarkup, KeyboardB
 from pypdf import PdfReader
 
 BOT_TOKEN, CF_ID, CF_TOKEN = os.getenv("BOT_TOKEN"), os.getenv("CF_ACCOUNT_ID"), os.getenv("CF_TOKEN")
-SCOUT, BRAIN = "@cf/meta/llama-4-scout-17b-16e-instruct", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+SCOUT = "@cf/meta/llama-4-scout-17b-16e-instruct"
+MISTRAL = "@cf/mistralai/mistral-small-3.1-24b-instruct"
+BRAIN = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+
 MODELS = [
-    ("combo", "1. 🏆 Глаза + Мозг 70B", True),
-    ("@cf/google/gemma-3-12b-it", "2. Gemma 3 12B Vision", True),
-    ("@cf/mistralai/mistral-small-3.1-24b-instruct", "3. Mistral Small 24B", True),
-    (SCOUT, "4. Llama 4 Scout Vision", True),
-    (BRAIN, "5. Llama 3.3 70B (Текст)", False),
+    ("council", "1. 🔥 Консилиум (10/10)", True),
+    (MISTRAL, "2. Mistral Small 24B", True),
+    (SCOUT, "3. Llama 4 Scout Vision", True),
+    (BRAIN, "4. Llama 3.3 70B (Текст)", False),
 ]
 BASE_URL = f"{''.join(['https://', 'api.', 'cloudflare.', 'com/', 'client/', 'v4/', 'accounts/'])}{CF_ID}/ai/v1/chat/completions"
 PROMPTS = {
-    "full": "Ты — внимательный преподаватель. Отвечай на русском. Внимательно разбери каждый вопрос и четко выдели ответ.",
-    "short": "Ты — внимательный эксперт. Отвечай на русском. Проверь решение про себя, но напиши только номер и точный ответ."
+    "full": "Ты — профессор-эксперт. Отвечай на русском. Внимательно перепроверь каждое условие, реши пошагово, исключи неверные варианты и четко выдели ответ.",
+    "short": "Ты — профессор-эксперт. Отвечай на русском. Тщательно перепроверь решение про себя, но напиши только номер и точный правильный ответ."
 }
 
 logging.basicConfig(level=logging.INFO)
@@ -32,7 +34,7 @@ def main_menu(uid: int) -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text=m_btn), KeyboardButton(text=f"🧠 {MODELS[model_idx[uid]][1]}")], [KeyboardButton(text="🧹 Новый чат")]], resize_keyboard=True)
 
 def answer_kb() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🏆 Глаза + Мозг 70B", callback_data="set_combo"), InlineKeyboardButton(text="🔄 Перерешать", callback_data="retry")]])
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🔥 Консилиум (10/10)", callback_data="set_council"), InlineKeyboardButton(text="🔄 Перерешать", callback_data="retry")]])
 
 def to_html(t: str) -> str:
     t = re.sub(r"```(?:\w+)?\n(.*?)```", r"<pre>\1</pre>", html.escape(t), flags=re.DOTALL)
@@ -47,24 +49,26 @@ async def send_reply(msg: Message, text: str):
 
 async def call_cf(s: aiohttp.ClientSession, slug: str, messages: list) -> tuple[int, str]:
     hdr = {"Authorization": f"Bearer {CF_TOKEN}", "Content-Type": "application/json"}
-    async with s.post(BASE_URL, headers=hdr, json={"model": slug, "messages": messages, "temperature": 0.1, "max_tokens": 2048}) as r:
+    async with s.post(BASE_URL, headers=hdr, json={"model": slug, "messages": messages, "temperature": 0.05, "max_tokens": 2500}) as r:
         data = await r.json()
         return (200, data["choices"][0]["message"]["content"]) if (r.status == 200 and "choices" in data) else (r.status, str(data)[:250])
 
 async def ask_ai(uid: int, prompt: str, imgs: list[bytes] = None) -> str:
     slug, _, has_vision = MODELS[model_idx[uid]]
     async with aiohttp.ClientSession() as s:
-        if imgs and (slug == "combo" or not has_vision):
-            ocr = [{"type": "text", "text": "Перепиши с фото весь текст, условия, формулы и варианты ответов слово в слово, не решая."}] + [{"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{base64.b64encode(im).decode()}"}} for im in imgs]
-            st, txt = await call_cf(s, SCOUT, [{"role": "user", "content": ocr}])
-            if st != 200: return f"⚠️ Ошибка чтения фото ({st}): {txt}"
-            prompt = f"{prompt}\n\nТекст с фото:\n{txt}"
+        if imgs and (slug == "council" or not has_vision):
+            ocr_q = [{"type": "text", "text": "Перепиши с фото абсолютно весь текст, числа, формулы и все варианты ответов слово в слово, ничего не решая."}] + [{"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{base64.b64encode(im).decode()}"}} for im in imgs]
+            (st1, t1), (st2, t2) = await asyncio.gather(call_cf(s, MISTRAL, [{"role": "user", "content": ocr_q}]), call_cf(s, SCOUT, [{"role": "user", "content": ocr_q}]))
+            if st1 != 200 and st2 != 200: return f"⚠️ Ошибка фото: {t1}"
+            combined = f"Распознавание 1:\n{t1}\n\nРаспознавание 2:\n{t2}" if (st1 == 200 and st2 == 200) else (t1 if st1 == 200 else t2)
+            prompt = f"{prompt}\n\nСверь оба распознавания с фото (исправь опечатки, если есть) и реши на 100% точно:\n{combined}"
             imgs = None
+
         content = [{"type": "text", "text": prompt}] + ([{"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{base64.b64encode(im).decode()}"}} for im in imgs] if imgs else [])
         msgs = [{"role": "system", "content": PROMPTS[mode[uid]]}] + history[uid] + [{"role": "user", "content": content}]
-        target = BRAIN if slug == "combo" else slug
+        target = BRAIN if slug == "council" else slug
         st, ans = await call_cf(s, target, msgs)
-        if st != 200 and target != SCOUT: st, ans = await call_cf(s, SCOUT, msgs)
+        if st != 200: st, ans = await call_cf(s, MISTRAL, msgs)
         if st == 200:
             history[uid] = (history[uid] + [{"role": "user", "content": prompt}, {"role": "assistant", "content": ans}])[-6:]
             return ans
@@ -82,27 +86,18 @@ async def toggle_mode(m: Message):
 
 @dp.message(F.text.startswith("🧠 "))
 async def open_models(m: Message):
-    rows = [[InlineKeyboardButton(text="🩺 Проверить модели", callback_data="health_test")]] + [[InlineKeyboardButton(text=x[1], callback_data=f"set_m:{i}")] for i, x in enumerate(MODELS)]
-    await m.answer("Выбери режим или запусти проверку:", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
-
-@dp.callback_query(F.data == "health_test")
-async def run_health_test(cb: CallbackQuery):
-    await cb.answer("Проверяю..."); w = await cb.message.answer("🩺 Тестирую модели Cloudflare, сек...")
-    async def chk(s, slug, lbl):
-        try: st, _ = await call_cf(s, slug, [{"role": "user", "content": "1+1="}]); return f"✅ {lbl}" if st == 200 else f"❌ {lbl} ({st})"
-        except Exception: return f"❌ {lbl} (таймаут)"
-    async with aiohttp.ClientSession() as s: res = await asyncio.gather(*(chk(s, m[0], m[1]) for m in MODELS[1:]))
-    await w.edit_text("<b>Результат проверки:</b>\n\n" + "\n".join(res), parse_mode="HTML")
+    rows = [[InlineKeyboardButton(text=x[1], callback_data=f"set_m:{i}")] for i, x in enumerate(MODELS)]
+    await m.answer("Выбери режим работы:", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
 
 @dp.callback_query(F.data.startswith("set_m:"))
 async def set_model(cb: CallbackQuery):
     uid = cb.from_user.id; model_idx[uid] = int(cb.data.split(":")[1]); await cb.answer("Выбрано!"); await cb.message.delete()
     await cb.message.answer(f"Активно: <b>{MODELS[model_idx[uid]][1]}</b>", parse_mode="HTML", reply_markup=main_menu(uid))
 
-@dp.callback_query(F.data == "set_combo")
-async def cb_set_combo(cb: CallbackQuery):
+@dp.callback_query(F.data == "set_council")
+async def cb_set_council(cb: CallbackQuery):
     uid = cb.from_user.id; model_idx[uid] = 0; await cb.answer("Включено!")
-    await cb.message.answer("🏆 Включена связка <b>Глаза + Мозг 70B</b>.", parse_mode="HTML", reply_markup=main_menu(uid))
+    await cb.message.answer("🔥 Включён режим <b>Консилиум (10/10)</b>.", parse_mode="HTML", reply_markup=main_menu(uid))
 
 @dp.message(F.text == "🧹 Новый чат")
 async def clear(m: Message):
@@ -117,7 +112,7 @@ async def cb_retry(cb: CallbackQuery):
     await process_media(cb.message, uid, *last_req[uid])
 
 async def process_media(m: Message, uid: int, prompt: str, imgs: list[bytes] = None):
-    last_req[uid] = (prompt, imgs); w = await m.answer("Сек, решаю...")
+    last_req[uid] = (prompt, imgs); w = await m.answer("Сек, консилиум решает...")
     try: ans = await ask_ai(uid, prompt, imgs); await w.delete(); await send_reply(m, ans)
     except Exception as e: await w.edit_text(f"❌ Ошибка: {e}")
 
