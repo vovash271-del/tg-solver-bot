@@ -8,13 +8,16 @@ from aiogram.filters import CommandStart
 from aiogram.types import Message, ReplyKeyboardMarkup, KeyboardButton
 from pypdf import PdfReader
 
-BOT_TOKEN, POLL_TOKEN = os.getenv("BOT_TOKEN"), os.getenv("POLLINATIONS_TOKEN")
-MODELS = [("gemini", "Gemini"), ("openai-large", "GPT"), ("deepseek", "DeepSeek"), ("free", "Обычный чат")]
-PAID_URL = "".join(["https://", "gen.", "pollinations.", "ai/", "v1/", "chat/", "completions"])
-FREE_URL = "".join(["https://", "text.", "pollinations.", "ai/", "openai"])
+BOT_TOKEN, OR_TOKEN = os.getenv("BOT_TOKEN"), os.getenv("OPENROUTER_TOKEN")
+MODELS = [
+    ("langchain/raven-1:free", "Raven 1 (Free)"),
+    ("google/gemma-3-27b-it:free", "Gemma 3 (Vision)"),
+    ("openrouter/free", "Авто-выбор (Free)"),
+]
+API_URL = "".join(["https://", "openrouter.", "ai/", "api/", "v1/", "chat/", "completions"])
 PROMPTS = {
-    "full": "Ты — эксперт. Отвечай на русском. Решай пошагово, проверяй себя и выделяй ответ.",
-    "short": "Ты — эксперт. Отвечай на русском. Проверь решение, но напиши только номер и точный ответ без воды."
+    "full": "Ты — внимательный преподаватель. Отвечай на русском. Внимательно читай текст и варианты на фото, решай пошагово и выделяй ответ.",
+    "short": "Ты — внимательный эксперт. Отвечай на русском. Проверь решение про себя, но напиши только номер и точный правильный ответ."
 }
 
 logging.basicConfig(level=logging.INFO)
@@ -24,7 +27,7 @@ history, mode, model_idx, albums = defaultdict(list), defaultdict(lambda: "full"
 def menu(uid: int) -> ReplyKeyboardMarkup:
     m_btn = "⚡ Краткий ответ" if mode[uid] == "full" else "📖 Подробный разбор"
     return ReplyKeyboardMarkup(keyboard=[
-        [KeyboardButton(text=m_btn), KeyboardButton(text=f"🧠 Модель: {MODELS[model_idx[uid]][1]}")],
+        [KeyboardButton(text=m_btn), KeyboardButton(text=f"🧠 {MODELS[model_idx[uid]][1]}")],
         [KeyboardButton(text="💡 Объясни проще"), KeyboardButton(text="🧹 Новый чат")]
     ], resize_keyboard=True)
 
@@ -49,19 +52,19 @@ async def ask_ai(uid: int, prompt: str, imgs: list[bytes] = None) -> str:
     history[uid] = (history[uid] + [{"role": "user", "content": content}])[-6:]
     sel = MODELS[model_idx[uid]][0]
     msgs = [{"role": "system", "content": PROMPTS[mode[uid]]}] + history[uid]
+    hdr = {"Authorization": f"Bearer {OR_TOKEN}", "Content-Type": "application/json"}
 
     async with aiohttp.ClientSession() as s:
-        if sel != "free" and not (sel == "deepseek" and imgs) and POLL_TOKEN:
-            hdr = {"Authorization": f"Bearer {POLL_TOKEN}", "Content-Type": "application/json"}
-            async with s.post(PAID_URL, headers=hdr, json={"model": sel, "messages": msgs, "temperature": 0.1}) as r:
-                if r.status == 200:
-                    ans = (await r.json())["choices"][0]["message"]["content"]
-                    history[uid].append({"role": "assistant", "content": ans})
-                    return ans
-        async with s.post(FREE_URL, json={"model": "openai", "messages": msgs, "temperature": 0.1}) as r:
-            if r.status != 200:
-                return "⏳ Бесплатный канал занят. Подожди 45 секунд и отправь ещё раз."
-            ans = (await r.json())["choices"][0]["message"]["content"]
+        async with s.post(API_URL, headers=hdr, json={"model": sel, "messages": msgs, "temperature": 0.1}) as r:
+            data = await r.json()
+            if r.status != 200 and imgs and sel != "google/gemma-3-27b-it:free":
+                async with s.post(API_URL, headers=hdr, json={"model": "google/gemma-3-27b-it:free", "messages": msgs, "temperature": 0.1}) as r2:
+                    data = await r2.json()
+                    if r2.status != 200:
+                        return f"⚠️ Ошибка ({r2.status}): {data.get('error', {}).get('message', data)}"
+            elif r.status != 200:
+                return f"⚠️ Ошибка ({r.status}): {data.get('error', {}).get('message', data)}"
+            ans = data["choices"][0]["message"]["content"]
             history[uid].append({"role": "assistant", "content": ans})
             return ans
 
@@ -76,7 +79,7 @@ async def toggle_mode(m: Message):
     mode[uid] = "short" if mode[uid] == "full" else "full"
     await m.answer(f"Режим: <b>{'⚡ Краткий ответ' if mode[uid] == 'short' else '📖 Подробный разбор'}</b>", parse_mode="HTML", reply_markup=menu(uid))
 
-@dp.message(F.text.startswith("🧠 Модель:"))
+@dp.message(F.text.startswith("🧠 "))
 async def toggle_model(m: Message):
     uid = m.from_user.id
     model_idx[uid] = (model_idx[uid] + 1) % len(MODELS)
