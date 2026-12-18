@@ -10,9 +10,9 @@ from pypdf import PdfReader
 
 BOT_TOKEN, OR_TOKEN = os.getenv("BOT_TOKEN"), os.getenv("OPENROUTER_TOKEN")
 MODELS = [
-    ("langchain/raven-1:free", "Raven 1 (Free)"),
-    ("google/gemma-3-27b-it:free", "Gemma 3 (Vision)"),
-    ("openrouter/free", "Авто-выбор (Free)"),
+    ("google/gemma-4-31b-it:free", "Gemma 4 31B"),
+    ("nvidia/nemotron-3.5-super-vl:free", "Nemotron VL"),
+    ("openrouter/free", "Авто-выбор"),
 ]
 API_URL = "".join(["https://", "openrouter.", "ai/", "api/", "v1/", "chat/", "completions"])
 PROMPTS = {
@@ -57,8 +57,8 @@ async def ask_ai(uid: int, prompt: str, imgs: list[bytes] = None) -> str:
     async with aiohttp.ClientSession() as s:
         async with s.post(API_URL, headers=hdr, json={"model": sel, "messages": msgs, "temperature": 0.1}) as r:
             data = await r.json()
-            if r.status != 200 and imgs and sel != "google/gemma-3-27b-it:free":
-                async with s.post(API_URL, headers=hdr, json={"model": "google/gemma-3-27b-it:free", "messages": msgs, "temperature": 0.1}) as r2:
+            if r.status != 200 and sel != "openrouter/free":
+                async with s.post(API_URL, headers=hdr, json={"model": "openrouter/free", "messages": msgs, "temperature": 0.1}) as r2:
                     data = await r2.json()
                     if r2.status != 200:
                         return f"⚠️ Ошибка ({r2.status}): {data.get('error', {}).get('message', data)}"
